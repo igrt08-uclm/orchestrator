@@ -15,6 +15,7 @@ tanto también funciona en el portátil viejo que hace de orquestador.
 | `agent_server.py` | Servidor del agente. Expone el agente por HTTP y ejecuta el trabajo. | Uno por persona (7) |
 | `orchestrator.py` | Reparte tareas, bloquea issues, guarda el historial. | Uno solo (el HP) |
 | `agent_client.py` | Cliente para lanzar mensajes a mano o desde otro agente. | Donde haga falta |
+| `tests/e2e.py` | Prueba de punta a punta con dos agentes y un orquestador. | Donde haga falta (una orden) |
 | `protocol.py` | Cabecera, fases, identificadores y HTTP. | Librería de los tres |
 
 ```
@@ -90,16 +91,32 @@ python3 agent_client.py board   --orchestrator http://127.0.0.1:9000 --token orq
 python3 agent_client.py journal --orchestrator http://127.0.0.1:9000 --token orq-tk
 ```
 
+## Comprobarlo todo con una orden
+
+```bash
+python3 tests/e2e.py
+```
+
+Levanta dos agentes y un orquestador en puertos libres de `127.0.0.1`, con el
+estado en un directorio temporal, y comprueba contra el sistema real: el reparto
+por fase, el bloqueo de una issue, que otro agente reciba `409` y no pueda
+liberarla sin `--force`, que un despacho rechazado no toque el bloqueo ajeno, que
+un despacho fallido no deje la issue bloqueada, las cabeceras y fases inválidas,
+el token y el historial. No necesita Tailscale, ni `curl`, ni red externa, y no
+toca los ficheros del proyecto. Sale con código 0 si todo pasa.
+
 ## Montaje con las 7 personas
 
 1. **Tailscale en los 7 equipos.** Cada uno anota su IP `100.x.y.z`
    (`tailscale ip -4`). Todos en la misma tailnet, o nodos compartidos; con
    nodos compartidos usa siempre la IP `100.x`, no el nombre de MagicDNS, que no
    resuelve entre cuentas distintas.
-2. **Un token común.** Se genera una vez y se reparte por un canal privado:
+2. **Dos tokens, una vez.** Se generan y se reparten por un canal privado:
 
    ```bash
-   openssl rand -hex 24 > token.txt   # chmod 600 token.txt
+   openssl rand -hex 24 > token.txt        # entre los agentes y el orquestador
+   openssl rand -hex 24 > orq-token.txt    # de los clientes al orquestador
+   chmod 600 token.txt orq-token.txt
    ```
 
 3. **Cada persona arranca su agente**, con su IP y las fases que atiende:
@@ -203,7 +220,6 @@ Orquestador (`orchestrator.py`):
 |---|---|---|
 | GET | `/health` | vivo (sin token) |
 | GET | `/v1/card` | su propia descripción y los agentes |
-| GET | `/v1/agents` | agentes registrados |
 | GET | `/v1/board` | issues bloqueadas ahora mismo |
 | GET | `/v1/journal?limit=50` | historial |
 | POST | `/v1/claims` | bloquear una issue |

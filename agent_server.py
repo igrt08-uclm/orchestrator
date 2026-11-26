@@ -54,10 +54,7 @@ def load_handler(spec: str | None):
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        description="Servidor de un agente: uno por ordenador.",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-    )
+    parser = argparse.ArgumentParser(description="Servidor de un agente: uno por ordenador.")
     parser.add_argument("--ip", default=None, help="IP del equipo en la LAN/VPN; de ella sale el agent-id")
     parser.add_argument("--agent-id", default=None, help="identificador explícito (por defecto, MD5 de --ip)")
     parser.add_argument("--name", default=None, help="nombre legible del agente (por defecto, el agent-id)")
@@ -86,22 +83,14 @@ def main(argv: list[str] | None = None) -> int:
         if not args.ip and not args.agent_id:
             raise P.ProtocolError("indica --ip (o --agent-id, solo para pruebas)")
         agent_id = args.agent_id or P.agent_id_for_ip(args.ip)
-        phases = P.phases_from_csv(args.phases)
+        phases = P.phases_from_value(args.phases)
     except P.ProtocolError as exc:
         print(f"error: {exc.message}", file=sys.stderr)
         return 2
 
-    if args.ip and args.agent_id and P.agent_id_for_ip(args.ip) != args.agent_id:
-        print(
-            f"aviso: --agent-id ({args.agent_id}) no coincide con el MD5 de {args.ip}; "
-            "el resto del equipo debe usar ese identificador tal cual",
-            file=sys.stderr,
-        )
-
     name = args.name or agent_id
     public_url = args.public_url or f"http://{args.ip or args.host}:{args.port}"
     handler, handler_spec = load_handler(args.handler)
-    started_at = P.now_iso()
 
     card = {
         "protocol": P.PROTOCOL_NAME,
@@ -113,7 +102,7 @@ def main(argv: list[str] | None = None) -> int:
         "phases": phases,
         "handler": handler_spec,
         "auth": "bearer" if token else "none",
-        "started_at": started_at,
+        "started_at": P.now_iso(),
     }
 
     def log(message: str) -> None:
@@ -131,10 +120,7 @@ def main(argv: list[str] | None = None) -> int:
 
         target = payload.get("to")
         if target and target != agent_id:
-            raise P.ProtocolError(
-                f"este agente es {agent_id}, no {target}",
-                status=409,
-            )
+            raise P.ProtocolError(f"este agente es {agent_id}, no {target}", status=409)
 
         prompt = payload.get("prompt")
         if not isinstance(prompt, str) or not prompt.strip():
@@ -195,14 +181,7 @@ def main(argv: list[str] | None = None) -> int:
     log(f"url pública {public_url}")
     log(f"fases {', '.join(phases)}")
     log(f"autenticación {'Bearer' if token else 'ninguna (no recomendado)'}")
-    P.serve(
-        routes,
-        args.host,
-        args.port,
-        token=token,
-        logger=log,
-        server_name="agente",
-    )
+    P.serve(routes, args.host, args.port, token=token, logger=log, server_name="agente")
     return 0
 
 

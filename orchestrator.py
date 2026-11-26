@@ -27,7 +27,6 @@ import threading
 import time
 import urllib.parse
 import uuid
-from typing import Any
 
 import protocol as P
 
@@ -119,7 +118,11 @@ class Board:
 
     def note(self, event: str, header: P.Header, extra: dict | None = None) -> None:
         with self._lock:
-            payload = {"agent_id": header.agent_id, "issue": header.issue, "phase": header.phase.value}
+            payload = {
+                "agent_id": header.agent_id,
+                "issue": header.issue,
+                "phase": header.phase.value,
+            }
             payload.update(extra or {})
             self._journal_locked(event, payload)
 
@@ -232,12 +235,12 @@ class Board:
                 "scope": self.scope,
                 "ttl_seconds": self.ttl,
                 "claims": claims,
-                "agents": [self._agent_view(a) for a in self.agents.values()],
+                "agents": [self.agent_view(a) for a in self.agents.values()],
                 "at": P.now_iso(),
             }
 
     # --------------------------------- agentes -------------------------------- #
-    def _agent_view(self, agent: dict) -> dict:
+    def agent_view(self, agent: dict) -> dict:
         return {
             "agent_id": agent["agent_id"],
             "name": agent.get("name"),
@@ -263,12 +266,13 @@ class Board:
                 "online": bool(record.get("online", True)),
                 "last_seen": P.now_iso(),
                 "last_dispatch_at": existing.get("last_dispatch_at"),
-                "token": record.get("token") if record.get("token") is not None else existing.get("token"),
-                "source": record.get("source", existing.get("source", "manual")),
+                "token": record.get("token")
+                if record.get("token") is not None
+                else existing.get("token"),
             }
             self.agents[agent_id] = merged
             self._save_locked()
-            return self._agent_view(merged)
+            return self.agent_view(merged)
 
     def mark_dispatched(self, agent_id: str) -> None:
         with self._lock:
@@ -319,7 +323,7 @@ class Board:
 
     def agents_view(self) -> list[dict]:
         with self._lock:
-            return [self._agent_view(a) for a in self.agents.values()]
+            return [self.agent_view(a) for a in self.agents.values()]
 
     def journal_view(self, limit: int) -> list[dict]:
         with self._lock:
@@ -359,14 +363,15 @@ def load_agents_file(path: str | None, logger=print) -> list[dict]:
         if not host:
             logger(f"aviso: entrada {index} de {path} con URL no válida; se ignora")
             continue
-        entry = {
-            "agent_id": item.get("agent_id") or P.agent_id_for_ip(host),
-            "name": item.get("name") or item.get("agent_id") or host,
-            "url": str(item["url"]).rstrip("/"),
-            "phases": P.phases_from_csv(",".join(item["phases"])) if item.get("phases") else P.Phase.all(),
-            "token": item.get("token"),
-        }
-        entries.append(entry)
+        entries.append(
+            {
+                "agent_id": item.get("agent_id") or P.agent_id_for_ip(host),
+                "name": item.get("name") or item.get("agent_id") or host,
+                "url": str(item["url"]).rstrip("/"),
+                "phases": P.phases_from_value(item.get("phases")),
+                "token": item.get("token"),
+            }
+        )
     return entries
 
 
@@ -377,44 +382,31 @@ def refresh_agents(
     timeout: float,
     fallback_token: str | None,
     logger=print,
-) -> list[dict]:
+) -> None:
     """Lee el Agent Card de cada agente para conocer su identificador real."""
-    results: list[dict] = []
     for entry in entries:
         token = entry.get("token") or fallback_token
         try:
             card = P.get_json(entry["url"] + "/v1/card", token=token, timeout=timeout)
         except P.ProtocolError as exc:
             logger(f"aviso: {entry['url']} no responde ({exc.message}); queda como offline")
-            results.append(
-                board.register(
-                    {
-                        **entry,
-                        "online": False,
-                        "token": token,
-                        "source": "config",
-                    }
-                )
-            )
+            board.register({**entry, "online": False, "token": token})
             continue
-        results.append(
-            board.register(
-                {
-                    "agent_id": card.get("agent_id") or entry["agent_id"],
-                    "name": card.get("name") or entry["name"],
-                    "url": entry["url"],
-                    "phases": card.get("phases") or entry["phases"],
-                    "online": True,
-                    "token": token,
-                    "source": "config",
-                }
-            )
+
+        board.register(
+            {
+                "agent_id": card.get("agent_id") or entry["agent_id"],
+                "name": card.get("name") or entry["name"],
+                "url": entry["url"],
+                "phases": card.get("phases") or entry["phases"],
+                "online": True,
+                "token": token,
+            }
         )
         logger(
             f"agente registrado: {card.get('name') or entry['name']} "
             f"({card.get('agent_id') or entry['agent_id']}) en {entry['url']}"
         )
-    return results
 
 
 # --------------------------------------------------------------------------- #
@@ -448,35 +440,37 @@ def make_routes(
 
     def register(request: P.Request) -> tuple[int, dict]:
         payload = request.payload
-        record = {
-            "agent_id": payload.get("agent_id"),
-            "name": payload.get("name"),
-            "url": payload.get("url"),
-            "phases": P.phases_from_csv(",".join(payload["phases"])) if payload.get("phases") else None,
-            "online": True,
-            "source": "register",
-        }
-        if not record["agent_id"] or not record["url"]:
+        if not payload.get("agent_id") or not payload.get("url"):
             raise P.ProtocolError("faltan 'agent_id' o 'url'")
-        return 200, {"agent": board.register(record)}
-
-    def agents(request: P.Request) -> tuple[int, dict]:
-        return 200, {"agents": board.agents_view()}
-
-    def refresh(request: P.Request) -> tuple[int, dict]:
         return 200, {
-            "agents": refresh_agents(
-                board,
-                configured,
-                timeout=agent_timeout,
-                fallback_token=fallback_token,
-                logger=logger,
+            "agent": board.register(
+                {
+                    "agent_id": payload["agent_id"],
+                    "name": payload.get("name"),
+                    "url": payload["url"],
+                    "phases": P.phases_from_value(payload.get("phases")),
+                    "online": True,
+                }
             )
         }
 
+    def refresh(request: P.Request) -> tuple[int, dict]:
+        refresh_agents(
+            board,
+            configured,
+            timeout=agent_timeout,
+            fallback_token=fallback_token,
+            logger=logger,
+        )
+        return 200, {"agents": board.agents_view()}
+
     def acquire(request: P.Request) -> tuple[int, dict]:
         header = P.Header.from_payload(request.payload)
-        return 200, {"claim": board.acquire(header, reason=request.payload.get("reason") or "requested")}
+        return 200, {
+            "claim": board.acquire(
+                header, reason=request.payload.get("reason") or "requested"
+            )
+        }
 
     def release(request: P.Request) -> tuple[int, dict]:
         header = P.Header.from_payload(request.payload)
@@ -521,7 +515,10 @@ def make_routes(
                 "context": context,
                 "task_id": task_id,
             }
-            logger(f"despacho #{header.issue} {header.phase.value}: {header.agent_id} -> {agent['agent_id']}")
+            logger(
+                f"despacho #{header.issue} {header.phase.value}: "
+                f"{header.agent_id} -> {agent['agent_id']}"
+            )
             result = P.post_json(
                 agent["url"].rstrip("/") + "/v1/message",
                 message,
@@ -544,14 +541,13 @@ def make_routes(
         return 200, {
             "task_id": task_id,
             "claim": released or claim,
-            "agent": board._agent_view(agent),
+            "agent": board.agent_view(agent),
             "result": result,
         }
 
     return {
         ("GET", "/health"): health,
         ("GET", "/v1/card"): card,
-        ("GET", "/v1/agents"): agents,
         ("GET", "/v1/board"): board_state,
         ("GET", "/v1/journal"): journal,
         ("POST", "/v1/agents/register"): register,
@@ -567,8 +563,7 @@ def make_routes(
 # --------------------------------------------------------------------------- #
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Orquestador de agentes: reparte tareas y bloquea issues.",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description="Orquestador de agentes: reparte tareas y bloquea issues."
     )
     parser.add_argument("--host", default="0.0.0.0", help="interfaz de escucha (0.0.0.0 = toda la red)")
     parser.add_argument("--port", type=int, default=P.DEFAULT_PORT_ORCHESTRATOR)
@@ -636,10 +631,9 @@ def main(argv: list[str] | None = None) -> int:
     else:
         log("sin agentes configurados; se pueden registrar con /v1/agents/register")
 
-    public_url = args.public_url or f"http://{args.host}:{args.port}"
     routes = make_routes(
         board,
-        public_url=public_url,
+        public_url=args.public_url or f"http://{args.host}:{args.port}",
         agent_timeout=args.agent_timeout,
         fallback_token=agent_token,
         configured=configured,
@@ -648,14 +642,7 @@ def main(argv: list[str] | None = None) -> int:
 
     log(f"bloqueo por {'issue' if args.scope == 'issue' else 'issue+fase'}, ttl {args.ttl}s")
     log(f"estado en {args.state_file}; historial en {args.journal_file}")
-    P.serve(
-        routes,
-        args.host,
-        args.port,
-        token=token,
-        logger=log,
-        server_name="orquestador",
-    )
+    P.serve(routes, args.host, args.port, token=token, logger=log, server_name="orquestador")
     return 0
 
 

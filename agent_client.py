@@ -13,7 +13,7 @@ Ejemplos:
     # pedir al orquestador que reparta una tarea
     python3 agent_client.py dispatch --orchestrator http://100.64.0.10:9000 \\
         --from-ip 100.64.0.11 --issue 42 --phase Implementation \\
-        --prompt "implementa el parser de la cabecera" --token-file token.txt
+        --prompt "implementa el parser de la cabecera" --token-file orq-token.txt
 
     # hablar directamente con otro agente, sin orquestador
     python3 agent_client.py send --url http://100.64.0.12:8000 \\
@@ -24,6 +24,7 @@ Ejemplos:
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import urllib.parse
 
@@ -31,15 +32,11 @@ import protocol as P
 
 
 # --------------------------------------------------------------------------- #
-# Argumentos comunes
+# Argumentos y cuerpo comunes
 # --------------------------------------------------------------------------- #
 def add_header_args(parser: argparse.ArgumentParser) -> None:
     group = parser.add_argument_group("cabecera del mensaje")
-    group.add_argument(
-        "--header",
-        default=None,
-        help=f"cabecera completa: '{P.HEADER_HELP}'",
-    )
+    group.add_argument("--header", default=None, help=f"cabecera completa: '{P.HEADER_HELP}'")
     group.add_argument("--from-ip", default=None, help="IP propia; de ella se deriva el agent-id")
     group.add_argument("--from-id", default=None, help="agent-id propio (alternativa a --from-ip)")
     group.add_argument("--issue", type=int, default=None, help="número de issue, sin almohadilla")
@@ -73,6 +70,16 @@ def read_prompt(args: argparse.Namespace) -> str:
     return text
 
 
+def message_payload(args: argparse.Namespace) -> dict:
+    header = build_header(args)
+    return {
+        **header.to_dict(),
+        "prompt": read_prompt(args),
+        "context": args.context,
+        "task_id": args.task_id,
+    }
+
+
 def base_url(value: str) -> str:
     url = (value or "").strip().rstrip("/")
     if not url:
@@ -82,12 +89,20 @@ def base_url(value: str) -> str:
     return url
 
 
+def json_object(value: str) -> dict:
+    try:
+        parsed = json.loads(value)
+    except json.JSONDecodeError as exc:
+        raise argparse.ArgumentTypeError(f"JSON no válido: {exc}")
+    if not isinstance(parsed, dict):
+        raise argparse.ArgumentTypeError("--context debe ser un objeto JSON")
+    return parsed
+
+
 # --------------------------------------------------------------------------- #
 # Órdenes
 # --------------------------------------------------------------------------- #
 def cmd_id(args: argparse.Namespace) -> dict:
-    if not args.ip:
-        raise P.ProtocolError("indica --ip")
     normalized = P.normalize_host(args.ip)
     return {"ip": normalized, "agent_id": P.agent_id_for_ip(normalized)}
 
@@ -99,17 +114,9 @@ def cmd_card(args: argparse.Namespace) -> dict:
 
 def cmd_send(args: argparse.Namespace) -> dict:
     token = P.resolve_token(args.token, args.token_file)
-    header = build_header(args)
-    prompt = read_prompt(args)
-    payload = {
-        **header.to_dict(),
-        "prompt": prompt,
-        "context": args.context,
-        "task_id": args.task_id,
-    }
     return P.post_json(
         base_url(args.url) + "/v1/message",
-        payload,
+        message_payload(args),
         token=token,
         timeout=args.timeout,
     )
@@ -117,13 +124,7 @@ def cmd_send(args: argparse.Namespace) -> dict:
 
 def cmd_dispatch(args: argparse.Namespace) -> dict:
     token = P.resolve_token(args.token, args.token_file)
-    header = build_header(args)
-    payload = {
-        **header.to_dict(),
-        "prompt": read_prompt(args),
-        "context": args.context,
-        "task_id": args.task_id,
-    }
+    payload = message_payload(args)
     if args.target:
         payload["target"] = args.target
     return P.post_json(
@@ -136,10 +137,9 @@ def cmd_dispatch(args: argparse.Namespace) -> dict:
 
 def cmd_claim(args: argparse.Namespace) -> dict:
     token = P.resolve_token(args.token, args.token_file)
-    header = build_header(args)
     return P.post_json(
         base_url(args.orchestrator) + "/v1/claims",
-        header.to_dict(),
+        build_header(args).to_dict(),
         token=token,
         timeout=args.timeout,
     )
@@ -147,8 +147,7 @@ def cmd_claim(args: argparse.Namespace) -> dict:
 
 def cmd_release(args: argparse.Namespace) -> dict:
     token = P.resolve_token(args.token, args.token_file)
-    header = build_header(args)
-    payload = {"header": header.format(), "force": bool(args.force)}
+    payload = {"header": build_header(args).format(), "force": bool(args.force)}
     return P.post_json(
         base_url(args.orchestrator) + "/v1/claims/release",
         payload,
@@ -167,18 +166,17 @@ def cmd_board(args: argparse.Namespace) -> dict:
 
 
 def cmd_agents(args: argparse.Namespace) -> dict:
-    token = P.resolve_token(args.token, args.token_file)
-    return P.get_json(
-        base_url(args.orchestrator) + "/v1/agents",
-        token=token,
-        timeout=args.timeout,
-    )
+    board = cmd_board(args)
+    return {"agents": board.get("agents", [])}
 
 
 def cmd_journal(args: argparse.Namespace) -> dict:
     token = P.resolve_token(args.token, args.token_file)
-    url = base_url(args.orchestrator) + f"/v1/journal?limit={int(args.limit)}"
-    return P.get_json(url, token=token, timeout=args.timeout)
+    return P.get_json(
+        base_url(args.orchestrator) + f"/v1/journal?limit={int(args.limit)}",
+        token=token,
+        timeout=args.timeout,
+    )
 
 
 def cmd_register(args: argparse.Namespace) -> dict:
@@ -187,7 +185,7 @@ def cmd_register(args: argparse.Namespace) -> dict:
         "agent_id": args.agent_id,
         "name": args.name or args.agent_id,
         "url": base_url(args.url),
-        "phases": P.phases_from_csv(args.phases),
+        "phases": P.phases_from_value(args.phases),
     }
     return P.post_json(
         base_url(args.orchestrator) + "/v1/agents/register",
@@ -213,8 +211,8 @@ def cmd_refresh(args: argparse.Namespace) -> dict:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Cliente del protocolo de agentes.",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -225,34 +223,29 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_argument("--timeout", type=float, default=120.0, help="segundos de espera máxima")
         return sub
 
-    # id
     sub = add("id", cmd_id, "muestra el agent-id derivado de una IP")
     sub.add_argument("--ip", required=True)
 
-    # card
     sub = add("card", cmd_card, "lee el Agent Card de un agente")
     sub.add_argument("--url", required=True, help="URL del agente, p. ej. http://100.64.0.12:8000")
 
-    # send
     sub = add("send", cmd_send, "envía un mensaje directamente a un agente")
     sub.add_argument("--url", required=True)
     add_header_args(sub)
     sub.add_argument("--prompt", default=None, help="texto de la tarea")
     sub.add_argument("--prompt-file", default=None, help="fichero con el texto de la tarea")
-    sub.add_argument("--context", default=None, type=_json_object, help="contexto JSON opcional")
+    sub.add_argument("--context", default=None, type=json_object, help="contexto JSON opcional")
     sub.add_argument("--task-id", default=None)
 
-    # dispatch
     sub = add("dispatch", cmd_dispatch, "pide al orquestador que reparta una tarea")
     sub.add_argument("--orchestrator", required=True)
     add_header_args(sub)
     sub.add_argument("--prompt", default=None)
     sub.add_argument("--prompt-file", default=None)
-    sub.add_argument("--context", default=None, type=_json_object)
+    sub.add_argument("--context", default=None, type=json_object)
     sub.add_argument("--task-id", default=None)
     sub.add_argument("--target", default=None, help="agent-id concreto, en vez de dejar elegir")
 
-    # claim / release
     for name, func, text in (
         ("claim", cmd_claim, "bloquea una issue antes de trabajar en ella"),
         ("release", cmd_release, "libera una issue que tenías bloqueada"),
@@ -263,7 +256,6 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "release":
             sub.add_argument("--force", action="store_true", help="liberar aunque sea de otro agente")
 
-    # board / agents / journal / refresh
     for name, func, text in (
         ("board", cmd_board, "estado de las issues en curso"),
         ("agents", cmd_agents, "agentes registrados"),
@@ -275,7 +267,6 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "journal":
             sub.add_argument("--limit", type=int, default=50)
 
-    # register
     sub = add("register", cmd_register, "registra un agente a mano en el orquestador")
     sub.add_argument("--orchestrator", required=True)
     sub.add_argument("--agent-id", required=True)
@@ -284,18 +275,6 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--phases", default=None)
 
     return parser
-
-
-def _json_object(value: str) -> dict:
-    import json
-
-    try:
-        parsed = json.loads(value)
-    except json.JSONDecodeError as exc:
-        raise argparse.ArgumentTypeError(f"JSON no válido: {exc}")
-    if not isinstance(parsed, dict):
-        raise argparse.ArgumentTypeError("--context debe ser un objeto JSON")
-    return parsed
 
 
 def main(argv: list[str] | None = None) -> int:

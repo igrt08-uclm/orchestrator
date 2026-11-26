@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Callable, Iterable
+from typing import Any, Callable
 
 PROTOCOL_NAME = "agentes-lan"
 PROTOCOL_VERSION = "0.1"
@@ -89,6 +89,23 @@ class Phase(str, Enum):
     @classmethod
     def all(cls) -> list[str]:
         return [p.value for p in cls]
+
+
+def phases_from_value(value: Any) -> list[str]:
+    """Normaliza una lista de fases o una cadena separada por comas.
+
+    Sin fases, el agente atiende todas. Acepta tanto ["Design"] como "Design,Docs",
+    que es lo que puede aparecer en agents.json o en el cuerpo de un registro.
+    """
+    if value is None:
+        return Phase.all()
+    if isinstance(value, str):
+        parts = [part.strip() for part in value.split(",") if part.strip()]
+    else:
+        parts = [str(part).strip() for part in value if str(part).strip()]
+    if not parts:
+        return Phase.all()
+    return [Phase.parse(part).value for part in parts]
 
 
 # --------------------------------------------------------------------------- #
@@ -278,28 +295,12 @@ def post_json(
 class Request:
     """Petición ya deserializada que reciben las rutas."""
 
-    __slots__ = ("method", "path", "query", "payload", "headers", "peer", "raw_body")
+    __slots__ = ("payload", "query", "peer")
 
-    def __init__(
-        self,
-        method: str,
-        path: str,
-        query: dict,
-        payload: dict,
-        headers: Any,
-        peer: str,
-        raw_body: bytes = b"",
-    ) -> None:
-        self.method = method
-        self.path = path
-        self.query = query
+    def __init__(self, payload: dict, query: dict, peer: str) -> None:
         self.payload = payload
-        self.headers = headers
+        self.query = query
         self.peer = peer
-        self.raw_body = raw_body
-
-    def header_from_payload(self) -> Header:
-        return Header.from_payload(self.payload)
 
 
 Route = Callable[[Request], "tuple[int, dict]"]
@@ -312,7 +313,6 @@ def serve(
     token: str | None = None,
     logger: Callable[[str], None] = print,
     server_name: str = "servidor",
-    log_requests: bool = False,
 ) -> None:
     """Sirve las rutas indicadas hasta que se interrumpe con Ctrl+C.
 
@@ -326,8 +326,7 @@ def serve(
         timeout = 120
 
         def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
-            if log_requests:
-                logger(f"{self.address_string()} {fmt % args}")
+            return
 
         def do_GET(self) -> None:  # noqa: N802
             self._handle("GET")
@@ -366,13 +365,9 @@ def serve(
                     raise ProtocolError(f"ruta desconocida: {method} {path}", status=404)
 
                 request = Request(
-                    method=method,
-                    path=path,
-                    query=dict(urllib.parse.parse_qsl(parts.query)),
                     payload=payload,
-                    headers=self.headers,
+                    query=dict(urllib.parse.parse_qsl(parts.query)),
                     peer=self.client_address[0],
-                    raw_body=raw,
                 )
                 status, body = route(request)
             except ProtocolError as exc:
@@ -404,29 +399,5 @@ def serve(
         httpd.server_close()
 
 
-# --------------------------------------------------------------------------- #
-# Utilidades de CLI
-# --------------------------------------------------------------------------- #
 def print_json(payload: Any) -> None:
     print(json.dumps(payload, ensure_ascii=False, indent=2))
-
-
-def split_csv(value: str | None) -> list[str]:
-    if not value:
-        return []
-    return [part.strip() for part in value.split(",") if part.strip()]
-
-
-def phases_from_csv(value: str | None) -> list[str]:
-    raw = split_csv(value)
-    if not raw:
-        return Phase.all()
-    return [Phase.parse(part).value for part in raw]
-
-
-def unique(items: Iterable[str]) -> list[str]:
-    seen: list[str] = []
-    for item in items:
-        if item not in seen:
-            seen.append(item)
-    return seen
