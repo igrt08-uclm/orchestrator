@@ -1,0 +1,23 @@
+# Estado y artefactos locales del orquestador
+orchestrator_state.json
+orchestrator_state.json.tmp
+orchestrator_journal.jsonl
+agents.json
+
+# Tokens: nunca al repositorio
+token.txt
+agent-token.txt
+*.token
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Editores y sistema
+.vscode/
+.idea/
+.DS_Store
+*.log

@@ -1,0 +1,35 @@
+{
+  "_como_usar": "Copia este fichero a agents.json (ignorado por git) y pon las IP 100.x.y.z de Tailscale de cada equipo. Si omites agent_id, se deduce del host de la url; al arrancar, el orquestador lee el Agent Card de cada agente y usa el identificador real que confirma el agente.",
+  "agents": [
+    {
+      "name": "ana",
+      "url": "http://100.64.0.11:8000",
+      "phases": ["Requirements", "Analysis", "Design"]
+    },
+    {
+      "name": "bruno",
+      "url": "http://100.64.0.12:8000",
+      "phases": ["Implementation"]
+    },
+    {
+      "name": "carla",
+      "url": "http://100.64.0.13:8000",
+      "phases": ["Testing"]
+    },
+    {
+      "name": "diego",
+      "url": "http://100.64.0.14:8000",
+      "phases": ["Docs"]
+    },
+    {
+      "name": "elena",
+      "url": "http://100.64.0.15:8000",
+      "phases": ["Implementation", "Testing"]
+    },
+    {
+      "name": "fran",
+      "url": "http://100.64.0.16:8000",
+      "phases": ["Analysis", "Docs"]
+    }
+  ]
+}

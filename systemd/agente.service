@@ -1,0 +1,28 @@
+[Unit]
+Description=Agente local (servidor del protocolo de agentes)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=%i
+WorkingDirectory=/opt/orquestador
+# Ajusta --ip a la IP 100.x.y.z de Tailscale de ESTE equipo.
+ExecStart=/usr/bin/python3 /opt/orquestador/agent_server.py \
+    --ip 100.64.0.11 \
+    --name %i \
+    --port 8000 \
+    --handler examples.handler_ejemplo:handle \
+    --token-file /etc/orquestador/token
+Restart=always
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/orquestador
+
+[Install]
+WantedBy=multi-user.target

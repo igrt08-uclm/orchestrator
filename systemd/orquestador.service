@@ -1,0 +1,31 @@
+[Unit]
+Description=Orquestador de agentes (reparto de tareas y bloqueo de issues)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=orquestador
+WorkingDirectory=/opt/orquestador
+# El token no va en el unit: se lee de un fichero con permisos 600.
+ExecStart=/usr/bin/python3 /opt/orquestador/orchestrator.py \
+    --host 0.0.0.0 \
+    --port 9000 \
+    --agents-file /opt/orquestador/agents.json \
+    --state-file /var/lib/orquestador/state.json \
+    --journal-file /var/lib/orquestador/journal.jsonl \
+    --token-file /etc/orquestador/token \
+    --agent-token-file /etc/orquestador/agent-token
+Restart=always
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+
+# Endurecimiento básico: solo escribe en su directorio de estado.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/orquestador
+
+[Install]
+WantedBy=multi-user.target
